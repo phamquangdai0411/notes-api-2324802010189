@@ -1,9 +1,18 @@
 const express = require('express');
 const os = require('os');
+const mongoose = require('mongoose');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
+const authRouter = require('./routes/auth');
 const notesRouter = require('./routes/notes');
 
+// Mongoose coi toán tử $ trong truy vấn là giá trị thường: chặn NoSQL injection
+mongoose.set('sanitizeFilter', true);
+
 const app = express();
-app.use(express.json());
+app.set('trust proxy', 1);
+app.use(helmet());
+app.use(express.json({ limit: '100kb' }));
 
 app.get('/', (req, res) => {
   res.json({
@@ -17,6 +26,8 @@ app.get('/', (req, res) => {
   });
 });
 
+// Giới hạn 20 yêu cầu / 15 phút cho /auth để chống dò mật khẩu
+app.use('/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20 }), authRouter);
 app.use('/notes', notesRouter);
 
 app.use((err, req, res, next) => {
@@ -24,7 +35,8 @@ app.use((err, req, res, next) => {
   const clientError =
     ['ValidationError', 'CastError'].includes(err.name) ||
     err.code === 'LIMIT_FILE_SIZE';
-  res.status(clientError ? 400 : 500).json({ error: err.message });
+  const status = err.status >= 400 && err.status < 500 ? err.status : clientError ? 400 : 500;
+  res.status(status).json({ error: status === 500 ? "Lỗi máy chủ" : err.message });
 });
 
 module.exports = app;
